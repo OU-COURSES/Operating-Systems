@@ -1,7 +1,10 @@
 #include <iostream>
+#include <iomanip>
 #include <fstream>
 #include <algorithm>
 #include <cctype>
+#include <vector>
+#include <queue>
 using namespace std;
 
 struct Process{
@@ -70,8 +73,8 @@ int main(int argc, char *argv[]){
     Process curr_process; 
     
     string input;
-    int num_proocesses;
-    inFile >> num_proocesses;
+    size_t num_processes;
+    inFile >> num_processes;
     while(!inFile.eof()){
         //getting empty line left over from num_processes and burst time
         getline(inFile, input);
@@ -96,16 +99,16 @@ int main(int argc, char *argv[]){
 
     /****************** PICK ALGORITHM *******************/
 
-    if(processes.size() == num_proocesses){
+    if(processes.size() == num_processes){
         sort(processes.begin(), processes.end(),
          [](const Process& a, const Process& b) {
              if (a.arrivalTime != b.arrivalTime) return a.arrivalTime < b.arrivalTime;
              return a.pid < b.pid;
          });
 
-        if(algorithm == "FCFS") FCFS(processes, num_proocesses);
+        if(algorithm == "FCFS") FCFS(processes, num_processes);
         
-        else if(algorithm == "SJF") SJF(processes, num_proocesses);
+        else if(algorithm == "SJF") SJF(processes, num_processes);
         
         else if(algorithm == "RR"){
             int quantum = stoi(argv[3]);
@@ -114,8 +117,8 @@ int main(int argc, char *argv[]){
         } 
 
         else{
-            FCFS(processes, num_proocesses);
-            SJF(processes, num_proocesses);
+            FCFS(processes, num_processes);
+            SJF(processes, num_processes);
 
             int quantum = stoi(argv[3]);
             RR(processes, quantum);
@@ -149,7 +152,7 @@ void FCFS(vector<Process> processes, const int numProcesses){
     int totalWaitingTime = 0;
 
     //
-    for(int i = 0; i < processes.size(); i++){
+    for(size_t i = 0; i < processes.size(); i++){
         Process &curr_process = processes.at(i);
         
         if(currentTime < curr_process.arrivalTime) currentTime = curr_process.arrivalTime;
@@ -306,7 +309,7 @@ void RR(vector<Process> processes, int quantum){
     vector<bool> started(process_size, false);
 
     //Sets all the remaining time for all process as their burst time
-    for(size_t i = 0; i < process_size; i++){
+    for(int i = 0; i < process_size; i++){
         remaining[i] = processes[i].burstTime;
     } 
 
