@@ -1,0 +1,57 @@
+EXPERIMENT 1: CPU AND THREADS
+
+1. 1 PROCESS AND 3 THREADS
+    A. CPU:
+        - The a.out is using the most CPU, at around 300%. 
+        - The 300% means that they're using 3 CPU cores 
+
+        - It's that it's using 4 threads
+        - The three stated in the program and another used to run the main function
+
+    B. Memory:
+        - a.out one of the last listed files because it uses the least amount of memory
+        - The program isn't storing heavy info
+
+
+    C. Disk:
+        - 0 Bytes written, because we weren't intaking any info
+        - 37-49 KB bytes read if I ran it the first time in a few minutes
+        - 0 bytes read if the I started the program a few seconds after ending it
+        - I think the OS is caching my program, which is why it's not reading anything from the disk
+          it already has it in memory
+
+2. 2 PROCESS AND 3 THREADS
+    A. CPU:
+        - Both executable file are about the same CPU usage
+    
+    B. Memory:
+        - Same thing the happened with one process but this time it's two executable files
+    
+    C. Disk:
+        - Kind of the same thing that with one process, 0 bytes written. 
+        - This makes sense because it's the same program meaning we're still not reading anything
+
+        - When I started the program after a while ~8 minutes, one executable had 0 bytes but the other had 143 KB
+        - I think what happened was the program needed info from the disk to run the first process
+        - OS realized the second process needed the same info so no need to read the disk again
+
+        - But whenever I would end the program exec files and run right after the bytes read was 0 for both
+        - Which I think is because of caching like the first example with 1 process
+
+3. QUESTIONS:
+    A. How does CPU usage change -> 
+        - By determining how much processing work the CPU is doing at the moment
+        - For this example is was doing somewhat of intensive work because it was doing
+        calulations at all times in and infinite loop 
+    
+    B. Why does 20 thread not necessarily mean 2000% of CPU usage?
+        - Usage states how many CPU cores you're using with two more zero and an percent sign at the end
+        -> 20 + 00% = 2000%
+    
+    C. What happens when there's more threads then CPU cores?
+    - Then the CPU can't run all those threads
+    - So the OS scheduler switches between the threads very quickly
+
+    - PN: This happens if I were to define 20 threads but my laptop only has 10 cores 
+
+    D. How is the CPU divided between two processes? 
