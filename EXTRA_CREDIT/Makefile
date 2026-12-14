@@ -13,6 +13,7 @@ OBJS = \
   $K/main.o \
   $K/vm.o \
   $K/proc.o \
+  $K/mutex.o \
   $K/swtch.o \
   $K/trampoline.o \
   $K/trap.o \
@@ -155,6 +156,7 @@ UPROGS=\
 	$U/_threadtest\
 	$U/_ps\
 	$U/_proctest\
+	$U/_deadlocktest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
