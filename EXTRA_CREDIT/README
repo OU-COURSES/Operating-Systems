@@ -1,0 +1,30 @@
+# 1. CPU Scheduling
+
+## CURRENT CODE:
+
+<u>**WHAT I DID:**</u>
+
+- Changed the default round-robin scheduler with FCFS scheduler
+
+<u>**HOW IT WORKED BEFORE:**</u>
+
+- Ever CPU ran a loop in the scheduler function, in kernel/proc.c file
+- The loop walked thriugh the process table, proc[], from the start to the end and run every process whose stable is runnable
+- A hardware timer interrrupts the cpu about every 1/10th of a second
+- yield() marks the running process runnable again and switches back to the scheuler, which moves moves on to the next runnable process in the table
+
+So each process got a small time slice, and then it was forced to let next process run. Processes took turns in a circle, which is why it’s called round-robin. It’s fair because all processes share the CPU at the same time, but no process finishes early
+
+## MODIFIED CODE:
+
+FILES —> CHANGES
+
+1. Kernel/proc.h —> Added uint ctime to stuct proc that ticks when the process was created (it’s arrival time)
+2. kernel/proc.c —> In allocproc() is where it’s set
+3. kernel/proc.c —> Rewrote scheduler function to pick the process with the small ctime instead of the next one in the table
+4. kernel/trap.c —> Commented out the timer yield function in usertrap and kerneltrap functions, so a running process is no longer preempted
+5. user/fcfstest —> New test program which was added to the Makefile
+
+Walk through all of proc[]. For each process, take its lock, and if it is RUNNABLE, compare it to the best one found so far. Keep the one with the smallest ctime. If two have the same ctime (created in the same tick), keep the one with the smaller pid
+
+Take the chosen process's lock again and check that it is *still* RUNNABLE. This check is needed because xv6 runs on 3 CPUs, and another CPU might have grabbed the same process between pass 1 and pass 2.
