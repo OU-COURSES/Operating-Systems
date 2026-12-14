@@ -110,3 +110,38 @@ sync:
  li a7, SYS_sync
  ecall
  ret
+.global clone
+clone:
+ li a7, SYS_clone
+ ecall
+ ret
+.global join
+join:
+ li a7, SYS_join
+ ecall
+ ret
+.global getprocs
+getprocs:
+ li a7, SYS_getprocs
+ ecall
+ ret
+.global mutex_create
+mutex_create:
+ li a7, SYS_mutex_create
+ ecall
+ ret
+.global mutex_lock
+mutex_lock:
+ li a7, SYS_mutex_lock
+ ecall
+ ret
+.global mutex_unlock
+mutex_unlock:
+ li a7, SYS_mutex_unlock
+ ecall
+ ret
+.global mutex_destroy
+mutex_destroy:
+ li a7, SYS_mutex_destroy
+ ecall
+ ret
