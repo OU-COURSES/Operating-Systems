@@ -39,29 +39,16 @@ sys_wait(void)
 uint64
 sys_sbrk(void)
 {
-  uint64 addr;
   int t;
   int n;
 
   argint(0, &n);
   argint(1, &t);
-  addr = myproc()->sz;
 
-  if (t == SBRK_EAGER || n < 0) {
-    if (growproc(n) < 0) {
-      return -1;
-    }
-  } else {
-    // Lazily allocate memory for this process: increase its memory
-    // size but don't allocate memory. If the processes uses the
-    // memory, vmfault() will allocate it.
-    if (addr + n < addr)
-      return -1;
-    if (addr + n > TRAPFRAME)
-      return -1;
-    myproc()->sz += n;
-  }
-  return addr;
+  // THREADS: ksbrk() grows the memory and returns the old size in one
+  // locked step, so threads calling sbrk() at the same time each get
+  // their own region. Shrinking is always eager.
+  return ksbrk(n, t != SBRK_EAGER && n >= 0);
 }
 
 uint64
@@ -109,4 +96,77 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+// THREADS: clone(fn, arg1, arg2, stack) starts a new thread that shares
+// this process's memory and runs fn(arg1, arg2) on the given stack.
+uint64
+sys_clone(void)
+{
+  uint64 fn, arg1, arg2, stack;
+
+  argaddr(0, &fn);
+  argaddr(1, &arg1);
+  argaddr(2, &arg2);
+  argaddr(3, &stack);
+  return kclone(fn, arg1, arg2, stack);
+}
+
+// THREADS: join(&stack) waits for a thread to exit and returns its id.
+uint64
+sys_join(void)
+{
+  uint64 addr;
+
+  argaddr(0, &addr);
+  return kjoin(addr);
+}
+
+// PROCESS: getprocs(buf, max) copies up to max struct procinfo entries
+// describing the live processes into buf. Returns the number copied.
+uint64
+sys_getprocs(void)
+{
+  uint64 addr;
+  int max;
+
+  argaddr(0, &addr);
+  argint(1, &max);
+  if (max < 0)
+    return -1;
+  return kgetprocs(addr, max);
+}
+
+// DEADLOCK: mutex system calls (see mutex.c).
+uint64
+sys_mutex_create(void)
+{
+  return kmutex_create();
+}
+
+uint64
+sys_mutex_lock(void)
+{
+  int id;
+
+  argint(0, &id);
+  return kmutex_lock(id);
+}
+
+uint64
+sys_mutex_unlock(void)
+{
+  int id;
+
+  argint(0, &id);
+  return kmutex_unlock(id);
+}
+
+uint64
+sys_mutex_destroy(void)
+{
+  int id;
+
+  argint(0, &id);
+  return kmutex_destroy(id);
 }

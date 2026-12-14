@@ -89,6 +89,8 @@ struct proc {
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
   uint ctime;         //FCFS: tick at which the process was created <-- ADD
+  uint rtime;           // PROCESS: ticks spent running on a CPU
+  int waitmutex;        // DEADLOCK: mutex id this proc is waiting for, or -1 (mtxlock)
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
@@ -102,4 +104,17 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // THREADS: kernel threads created by clone() share their leader's
+  // page table (address space).
+  int isthread;         // 1 if this proc is a thread made by clone()
+  struct proc *leader;  // owner of the address space (itself if not a thread)
+  uint64 trapva;        // user VA where this proc's trapframe is mapped
+  uint64 ustack;        // user stack passed to clone(), handed back by join()
+
+  // THREADS: used only in the leader. vmlock protects the shared page
+  // table, the group's sz values, the leader field of group members,
+  // and threaded.
+  struct spinlock vmlock;
+  int threaded;         // 1 once this address space has had a thread
 };

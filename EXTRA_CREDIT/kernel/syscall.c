@@ -103,6 +103,13 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
+extern uint64 sys_clone(void);
+extern uint64 sys_join(void);
+extern uint64 sys_getprocs(void);
+extern uint64 sys_mutex_create(void);
+extern uint64 sys_mutex_lock(void);
+extern uint64 sys_mutex_unlock(void);
+extern uint64 sys_mutex_destroy(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -130,6 +137,13 @@ static uint64 (*syscalls[])(void) = {
   [SYS_mkdir]   = sys_mkdir,
   [SYS_close]   = sys_close,
   [SYS_sync]    = sys_sync,
+  [SYS_clone]   = sys_clone,
+  [SYS_join]    = sys_join,
+  [SYS_getprocs] = sys_getprocs,
+  [SYS_mutex_create]  = sys_mutex_create,
+  [SYS_mutex_lock]    = sys_mutex_lock,
+  [SYS_mutex_unlock]  = sys_mutex_unlock,
+  [SYS_mutex_destroy] = sys_mutex_destroy,
   // clang-format on
 };
 

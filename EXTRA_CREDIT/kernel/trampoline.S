@@ -26,14 +26,16 @@ uservec:
         # user page table.
         #
 
-        # save user a0 in sscratch so
-        # a0 can be used to get at TRAPFRAME.
-        csrw sscratch, a0
+        # THREADS: swap a0 and sscratch. sscratch held this proc's
+        # trapframe VA (set by prepare_return()); afterwards a0 points
+        # at the trapframe and sscratch holds the user's a0.
+        csrrw a0, sscratch, a0
 
         # each process has a separate p->trapframe memory area,
         # but it's mapped to the same virtual address
         # (TRAPFRAME) in every process's user page table.
-        li a0, TRAPFRAME
+        # THREADS: a0 now holds this proc's trapframe VA (was the
+        # fixed TRAPFRAME); sscratch holds the user's a0.
         
         # save the user registers in TRAPFRAME
         sd ra, 40(a0)
@@ -110,7 +112,8 @@ userret:
         csrw satp, a0
         sfence.vma zero, zero
 
-        li a0, TRAPFRAME
+        # THREADS: trapframe VA was put in sscratch by prepare_return().
+        csrr a0, sscratch
 
         # restore all but a0 from TRAPFRAME
         ld ra, 40(a0)

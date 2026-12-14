@@ -83,6 +83,19 @@ int             cpuid(void);
 void            kexit(int);
 int             kfork(void);
 int             growproc(int);
+uint64          ksbrk(int, int);
+int             kclone(uint64, uint64, uint64, uint64);
+int             kjoin(uint64);
+int             canexec(struct proc *);
+int             kgetprocs(uint64, int);
+
+// mutex.c (DEADLOCK)
+void            mutexinit(void);
+int             kmutex_create(void);
+int             kmutex_destroy(int);
+int             kmutex_lock(int);
+int             kmutex_unlock(int);
+void            mutex_exit(struct proc *);
 void            proc_mapstacks(pagetable_t);
 pagetable_t     proc_pagetable(struct proc *);
 void            proc_freepagetable(pagetable_t, uint64);

@@ -23,6 +23,18 @@ int dup(int);
 int getpid(void);
 char *sys_sbrk(int, int);
 int pause(int);
+// THREADS: system calls
+int clone(void (*)(void *, void *), void *, void *, void *);
+int join(void **);
+// PROCESS: system call
+struct procinfo;
+int getprocs(struct procinfo *, int);
+// DEADLOCK: kernel mutexes with deadlock detection
+#define MUTEX_DEADLOCK (-2) // mutex_lock() result: waiting would deadlock
+int mutex_create(void);
+int mutex_lock(int);
+int mutex_unlock(int);
+int mutex_destroy(int);
 int uptime(void);
 int sync(void);
 
@@ -48,3 +60,13 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 // umalloc.c
 void *malloc(uint);
 void free(void *);
+
+// THREADS: user thread library (user/thread.c)
+typedef struct {
+  volatile uint locked;
+} lock_t;
+int thread_create(void (*)(void *), void *);
+int thread_join(void);
+void lock_init(lock_t *);
+void lock_acquire(lock_t *);
+void lock_release(lock_t *);

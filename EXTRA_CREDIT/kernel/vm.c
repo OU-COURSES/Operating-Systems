@@ -459,22 +459,42 @@ uint64
 vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
 {
   uint64 mem;
+  pte_t *pte;
+  struct proc *p = myproc();
+  // THREADS: threads share the page table, so two of them may fault on
+  // the same lazy page at once. The leader's vmlock makes the
+  // check-then-map step atomic.
+  struct spinlock *lk = &p->leader->vmlock;
 
+  acquire(lk);
   if (va >= psz)
-    return 0;
+    goto fail;
   va = PGROUNDDOWN(va);
   if (ismapped(pagetable, va)) {
-    return 0;
+    // THREADS: another thread may have just mapped it; if it is a
+    // normal user data page, use it. Otherwise this is a real fault.
+    pte = walk(pagetable, va, 0);
+    if ((*pte & (PTE_U | PTE_R | PTE_W)) == (PTE_U | PTE_R | PTE_W)) {
+      mem = PTE2PA(*pte);
+      release(lk);
+      return mem;
+    }
+    goto fail;
   }
   mem = (uint64)kalloc();
   if (mem == 0)
-    return 0;
+    goto fail;
   memset((void *)mem, 0, PGSIZE);
   if (mappages(pagetable, va, PGSIZE, mem, PTE_W | PTE_U | PTE_R) != 0) {
     kfree((void *)mem);
-    return 0;
+    goto fail;
   }
+  release(lk);
   return mem;
+
+fail:
+  release(lk);
+  return 0;
 }
 
 int

@@ -36,6 +36,10 @@ kexec(char *path, char **argv)
   pagetable_t pagetable = 0, oldpagetable;
   struct proc *p = myproc();
 
+  // THREADS: exec would free the page table other threads are using.
+  if (!canexec(p))
+    return -1;
+
   begin_op();
 
   // Open the executable file.

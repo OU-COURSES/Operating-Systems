@@ -118,6 +118,9 @@ prepare_return(void)
   p->trapframe->kernel_trap = (uint64)usertrap;
   p->trapframe->kernel_hartid = r_tp(); // hartid for cpuid()
 
+  // THREADS: tell trampoline.S where this proc's trapframe is mapped.
+  w_sscratch(p->trapva);
+
   // set up the registers that trampoline.S's sret will use
   // to get to user space.
 
@@ -166,6 +169,13 @@ kerneltrap()
 void
 clockintr()
 {
+  // PROCESS: charge this timer tick to the process running on this CPU.
+  // Every CPU gets its own timer interrupt, so each running process is
+  // counted once per tick. Only this CPU changes its own proc's rtime.
+  struct proc *p = myproc();
+  if (p != 0 && p->state == RUNNING)
+    p->rtime++;
+
   if (cpuid() == 0) {
     acquire(&tickslock);
     ticks++;

@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "procinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -17,6 +18,7 @@ struct spinlock pid_lock;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
+static void killthreads(struct proc *l);
 
 extern char trampoline[]; // trampoline.S
 
@@ -53,6 +55,7 @@ procinit(void)
   initlock(&wait_lock, "wait_lock");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
+    initlock(&p->vmlock, "vmlock"); // THREADS
     p->state = UNUSED;
     p->kstack = KSTACK((int)(p - proc));
   }
@@ -125,6 +128,16 @@ found:
   p->pid = allocpid();
   p->state = USED;
   p->ctime = ticks; //FCFS arrival time
+  p->rtime = 0;     // PROCESS: no CPU time used yet
+  p->waitmutex = -1; // DEADLOCK: not waiting for a mutex
+
+  // THREADS: by default a proc is its own leader with the normal
+  // trapframe address. clone() changes these for a new thread.
+  p->leader = p;
+  p->isthread = 0;
+  p->threaded = 0;
+  p->trapva = TRAPFRAME;
+  p->ustack = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -156,12 +169,27 @@ found:
 static void
 freeproc(struct proc *p)
 {
+  if (p->isthread && p->pagetable) {
+    // THREADS: the page table belongs to the leader and other threads
+    // still use it. Only remove this thread's trapframe mapping, and
+    // take it out of the group.
+    struct proc *l = p->leader;
+    acquire(&l->vmlock);
+    uvmunmap(p->pagetable, p->trapva, 1, 0);
+    p->leader = 0;
+    release(&l->vmlock);
+  } else if (p->pagetable) {
+    proc_freepagetable(p->pagetable, p->sz);
+  }
+  p->pagetable = 0;
   if (p->trapframe)
     kfree((void *)p->trapframe);
   p->trapframe = 0;
-  if (p->pagetable)
-    proc_freepagetable(p->pagetable, p->sz);
-  p->pagetable = 0;
+  p->isthread = 0;
+  p->leader = 0;
+  p->threaded = 0;
+  p->trapva = 0;
+  p->ustack = 0;
   p->sz = 0;
   p->pid = 0;
   p->name[0] = 0;
@@ -231,27 +259,67 @@ userinit(void)
   release(&p->lock);
 }
 
+// THREADS: highest address user memory may reach. Once an address
+// space has threads, the pages below TRAPFRAME hold their trapframes.
+// Caller holds l->vmlock.
+static uint64
+usertop(struct proc *l)
+{
+  return l->threaded ? THREADTOP : TRAPFRAME;
+}
+
+// THREADS: all procs sharing an address space must agree on its size.
+// Caller holds l->vmlock.
+static void
+setgroupsz(struct proc *l, uint64 sz)
+{
+  struct proc *q;
+
+  for (q = proc; q < &proc[NPROC]; q++)
+    if (q->leader == l)
+      q->sz = sz;
+}
+
+// Grow or shrink user memory by n bytes. If lazy is set (and n > 0),
+// only reserve the space; vmfault() allocates pages when touched.
+// Returns the old size, or -1 on failure.
+// THREADS: done under the leader's vmlock so threads calling sbrk() at
+// the same time do not corrupt the shared page table, and every thread
+// in the group sees the new size.
+uint64
+ksbrk(int n, int lazy)
+{
+  struct proc *p = myproc();
+  struct proc *l = p->leader;
+  uint64 oldsz, sz;
+
+  acquire(&l->vmlock);
+  oldsz = sz = p->sz;
+  if (n > 0) {
+    if (sz + n < sz || sz + n > usertop(l))
+      goto bad;
+    if (lazy)
+      sz += n;
+    else if ((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0)
+      goto bad;
+  } else if (n < 0) {
+    sz = uvmdealloc(p->pagetable, sz, sz + n);
+  }
+  setgroupsz(l, sz);
+  release(&l->vmlock);
+  return oldsz;
+
+bad:
+  release(&l->vmlock);
+  return -1;
+}
+
 // Grow or shrink user memory by n bytes.
 // Return 0 on success, -1 on failure.
 int
 growproc(int n)
 {
-  uint64 sz;
-  struct proc *p = myproc();
-
-  sz = p->sz;
-  if (n > 0) {
-    if (sz + n > TRAPFRAME) {
-      return -1;
-    }
-    if ((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
-      return -1;
-    }
-  } else if (n < 0) {
-    sz = uvmdealloc(p->pagetable, sz, sz + n);
-  }
-  p->sz = sz;
-  return 0;
+  return ksbrk(n, 0) == (uint64)-1 ? -1 : 0;
 }
 
 // Create a new process, copying the parent.
@@ -269,12 +337,21 @@ kfork(void)
   }
 
   // Copy user memory from parent to child.
+  // THREADS: if other threads share this address space, keep them from
+  // changing it while it is copied.
+  int locked = p->leader->threaded;
+  if (locked)
+    acquire(&p->leader->vmlock);
   if (uvmcopy(p->pagetable, np->pagetable, p->sz) < 0) {
+    if (locked)
+      release(&p->leader->vmlock);
     freeproc(np);
     release(&np->lock);
     return -1;
   }
   np->sz = p->sz;
+  if (locked)
+    release(&p->leader->vmlock);
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -314,8 +391,15 @@ reparent(struct proc *p)
 
   for (pp = proc; pp < &proc[NPROC]; pp++) {
     if (pp->parent == p) {
-      pp->parent = initproc;
-      wakeup(initproc);
+      if (pp->isthread && p->isthread) {
+        // THREADS: a thread's child threads go to the group leader,
+        // which reaps every thread before it exits.
+        pp->parent = p->leader;
+        wakeup(p->leader);
+      } else {
+        pp->parent = initproc;
+        wakeup(initproc);
+      }
     }
   }
 }
@@ -330,6 +414,15 @@ kexit(int status)
 
   if (p == initproc)
     panic("init exiting");
+
+  // THREADS: a leader must not go away while threads still use its
+  // address space. Kill them and wait until they are all gone.
+  if (!p->isthread && p->threaded)
+    killthreads(p);
+
+  // DEADLOCK: give back any mutexes this proc still holds, so others
+  // waiting for them can continue.
+  mutex_exit(p);
 
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {
@@ -352,6 +445,10 @@ kexit(int status)
 
   // Parent might be sleeping in wait().
   wakeup(p->parent);
+
+  // THREADS: the leader might be waiting in killthreads().
+  if (p->isthread)
+    wakeup(p->leader);
 
   acquire(&p->lock);
 
@@ -380,7 +477,8 @@ kwait(uint64 addr)
     // Scan through table looking for exited children.
     havekids = 0;
     for (pp = proc; pp < &proc[NPROC]; pp++) {
-      if (pp->parent == p) {
+      // THREADS: wait() only reaps child processes; join() reaps threads.
+      if (pp->parent == p && !pp->isthread) {
         // make sure the child isn't still in exit() or swtch().
         acquire(&pp->lock);
 
@@ -417,6 +515,230 @@ kwait(uint64 addr)
     sleep();
     acquire(&wait_lock);
   }
+}
+
+// THREADS: create a new thread that shares the caller's address space.
+// It starts running fn(arg1, arg2) on the one-page user stack at
+// `stack`, which must lie inside the process's memory.
+// Returns the new thread's id (its pid), or -1.
+int
+kclone(uint64 fn, uint64 arg1, uint64 arg2, uint64 stack)
+{
+  int i, pid;
+  struct proc *np;
+  struct proc *p = myproc();
+  struct proc *l = p->leader;
+
+  if ((np = allocproc()) == 0)
+    return -1;
+
+  // allocproc() made a fresh page table; a thread uses its leader's.
+  proc_freepagetable(np->pagetable, 0);
+  np->pagetable = 0;
+
+  acquire(&l->vmlock);
+  // The stack must be inside user memory, and user memory must leave
+  // room below TRAPFRAME for the threads' trapframes.
+  if (stack == 0 || stack + PGSIZE < stack || stack + PGSIZE > p->sz ||
+      p->sz > THREADTOP)
+    goto bad;
+
+  // Map the new thread's trapframe into the shared page table at a
+  // VA no other proc uses (based on its slot in proc[]).
+  np->trapva = THREADTF(np - proc);
+  if (mappages(p->pagetable, np->trapva, PGSIZE, (uint64)np->trapframe,
+               PTE_R | PTE_W) < 0)
+    goto bad;
+  np->pagetable = p->pagetable;
+  np->sz = p->sz;
+  np->isthread = 1;
+  np->leader = l;
+  l->threaded = 1;
+  release(&l->vmlock);
+
+  // Same registers as the caller, except: start at fn(arg1, arg2) on
+  // the new stack. ra is an invalid address, so if fn returns instead
+  // of calling exit() the thread faults and is killed.
+  *(np->trapframe) = *(p->trapframe);
+  np->trapframe->epc = fn;
+  np->trapframe->a0 = arg1;
+  np->trapframe->a1 = arg2;
+  np->trapframe->sp = (stack + PGSIZE) & ~0xFUL;
+  np->trapframe->ra = (uint64)-1;
+  np->ustack = stack;
+
+  for (i = 0; i < NOFILE; i++)
+    if (p->ofile[i])
+      np->ofile[i] = filedup(p->ofile[i]);
+  np->cwd = idup(p->cwd);
+  safestrcpy(np->name, p->name, sizeof(p->name));
+
+  pid = np->pid;
+  release(&np->lock);
+
+  acquire(&wait_lock);
+  np->parent = p;
+  release(&wait_lock);
+
+  acquire(&np->lock);
+  np->state = RUNNABLE;
+  release(&np->lock);
+
+  return pid;
+
+bad:
+  release(&l->vmlock);
+  freeproc(np);
+  release(&np->lock);
+  return -1;
+}
+
+// THREADS: wait for a thread created by this proc to exit, free it,
+// and return its id. If addr is not 0, store the thread's user stack
+// pointer (the one given to clone()) there so the caller can free it.
+// Returns -1 if this proc has no threads.
+int
+kjoin(uint64 addr)
+{
+  struct proc *pp;
+  int havethreads, pid;
+  uint64 ustack;
+  struct proc *p = myproc();
+
+  acquire(&wait_lock);
+
+  for (;;) {
+    havethreads = 0;
+    for (pp = proc; pp < &proc[NPROC]; pp++) {
+      if (pp->parent == p && pp->isthread) {
+        acquire(&pp->lock);
+        havethreads = 1;
+        if (pp->state == ZOMBIE) {
+          pid = pp->pid;
+          ustack = pp->ustack;
+          pp->parent = 0;
+          freeproc(pp);
+          release(&pp->lock);
+          release(&wait_lock);
+          // copyout after dropping the locks: it may take vmlock.
+          if (addr != 0 && copyout(p->pagetable, p->sz, addr, (char *)&ustack,
+                                   sizeof(ustack)) < 0)
+            return -1;
+          return pid;
+        }
+        release(&pp->lock);
+      }
+    }
+
+    if (!havethreads || killed(p)) {
+      release(&wait_lock);
+      return -1;
+    }
+
+    // Wait for a thread to exit (kexit() wakes us).
+    sleep_prepare(p);
+    release(&wait_lock);
+    sleep();
+    acquire(&wait_lock);
+  }
+}
+
+// THREADS: called by an exiting leader. Kill every thread that shares
+// its address space, wait for each to become a zombie, and free it.
+static void
+killthreads(struct proc *l)
+{
+  struct proc *q;
+  int alive;
+
+  acquire(&wait_lock);
+  for (;;) {
+    alive = 0;
+    for (q = proc; q < &proc[NPROC]; q++) {
+      if (q == l || q->leader != l)
+        continue;
+      acquire(&q->lock);
+      if (q->state == ZOMBIE) {
+        q->parent = 0;
+        freeproc(q);
+      } else {
+        alive = 1;
+        q->killed = 1;
+        if (q->state == SLEEPING)
+          q->state = RUNNABLE;
+      }
+      release(&q->lock);
+    }
+    if (!alive)
+      break;
+    sleep_prepare(l);
+    release(&wait_lock);
+    sleep();
+    acquire(&wait_lock);
+  }
+  release(&wait_lock);
+}
+
+// THREADS: may p replace its address space (exec)? Not if it is a
+// thread, or if threads still share its memory.
+int
+canexec(struct proc *p)
+{
+  struct proc *q;
+  int ok = 1;
+
+  if (p->isthread)
+    return 0;
+  acquire(&p->vmlock);
+  for (q = proc; q < &proc[NPROC]; q++)
+    if (q != p && q->leader == p)
+      ok = 0;
+  if (ok)
+    p->threaded = 0; // exec gives it a fresh, unthreaded address space
+  release(&p->vmlock);
+  return ok;
+}
+
+// PROCESS: copy information about up to max processes into the user
+// array at addr (an array of struct procinfo). Returns how many entries
+// were copied, or -1 if the array cannot be written.
+int
+kgetprocs(uint64 addr, int max)
+{
+  struct proc *p;
+  struct proc *me = myproc();
+  struct procinfo info;
+  int n = 0;
+
+  for (p = proc; p < &proc[NPROC] && n < max; p++) {
+    // wait_lock protects p->parent; p->lock protects state and pid.
+    acquire(&wait_lock);
+    acquire(&p->lock);
+    if (p->state == UNUSED) {
+      release(&p->lock);
+      release(&wait_lock);
+      continue;
+    }
+    memset(&info, 0, sizeof(info));
+    info.pid = p->pid;
+    info.ppid = p->parent ? p->parent->pid : 0;
+    info.state = p->state;
+    info.isthread = p->isthread;
+    info.leader = p->leader ? p->leader->pid : p->pid;
+    info.ctime = p->ctime;
+    info.rtime = p->rtime;
+    info.sz = p->sz;
+    safestrcpy(info.name, p->name, sizeof(info.name));
+    release(&p->lock);
+    release(&wait_lock);
+
+    // copyout() may sleep or take other locks, so call it with none held.
+    if (copyout(me->pagetable, me->sz, addr + n * sizeof(info), (char *)&info,
+                sizeof(info)) < 0)
+      return -1;
+    n++;
+  }
+  return n;
 }
 
 // Per-CPU process scheduler.

@@ -61,3 +61,10 @@
 //   TRAPFRAME (p->trapframe, used by the trampoline)
 //   TRAMPOLINE (the same page as in the kernel)
 #define TRAPFRAME (TRAMPOLINE - PGSIZE)
+
+// THREADS: threads share one page table, so each thread's trapframe
+// is mapped at its own VA below TRAPFRAME, picked by its slot i in
+// proc[]. Once a process has threads, its user memory must stay below
+// THREADTOP so it cannot grow into these pages.
+#define THREADTF(i) (TRAPFRAME - ((uint64)(i) + 1) * PGSIZE)
+#define THREADTOP   (TRAPFRAME - NPROC * PGSIZE)

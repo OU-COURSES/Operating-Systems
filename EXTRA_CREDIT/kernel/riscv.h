@@ -384,6 +384,14 @@ icache_fence()
 typedef uint64 pte_t;
 typedef uint64 *pagetable_t; // 512 PTEs
 
+// THREADS: sscratch holds the user VA of the current proc's
+// trapframe while it runs in user space (see trampoline.S).
+static inline void
+w_sscratch(uint64 x)
+{
+  asm volatile("csrw sscratch, %0" : : "r"(x));
+}
+
 #endif // __ASSEMBLER__
 
 #define PGSIZE  4096 // bytes per page
